@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from app.schemas.invoice_schema import StatusUpdate
 from app.database.db_session import get_db
@@ -24,6 +24,28 @@ def get_all_invoices(
 
     return invoices
 
+@router.get("/invoices/search")
+def search_invoices(
+    vendor_name: str = Query(None),
+    status: str = Query(None),
+    db: Session = Depends(get_db)
+):
+
+    query = db.query(Invoice)
+
+    if vendor_name:
+        query = query.filter(
+            Invoice.vendor_name.contains(
+                f"%{vendor_name}%"
+            )
+        )
+
+    if status:
+        query = query.filter(
+            Invoice.status.ilike(f"%{status}%")
+        )
+
+    return query.all()
 
 @router.get("/invoices/{invoice_id}")
 def get_invoice(

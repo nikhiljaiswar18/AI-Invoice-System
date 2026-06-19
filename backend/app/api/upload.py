@@ -1,6 +1,8 @@
 import json
 import os
 
+from typing import List
+
 from fastapi import APIRouter, UploadFile, File, Depends
 from sqlalchemy.orm import Session
 
@@ -62,7 +64,6 @@ async def upload_invoice(
             "UNKNOWN"
         ).strip()
 
-        # Check duplicate invoice
         existing_invoice = get_invoice_by_number(
             db,
             invoice_number
@@ -74,7 +75,6 @@ async def upload_invoice(
                 "invoice_number": invoice_number
             }
 
-        # Save invoice
         create_invoice(
             db=db,
             invoice_number=invoice_number,
@@ -104,4 +104,104 @@ async def upload_invoice(
         "message": "Invoice saved successfully",
         "filename": file.filename,
         "invoice_data": invoice_json
+    }
+
+
+@router.post("/upload-multiple")
+async def upload_multiple_invoices(
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db)
+):
+
+    results = []
+
+    for file in files:
+
+        try:
+
+            file_path = os.path.join(
+                UPLOAD_DIR,
+                file.filename
+            )
+
+            with open(file_path, "wb") as buffer:
+                buffer.write(await file.read())
+
+            extracted_text = ""
+
+            if file.filename.lower().endswith(".pdf"):
+                extracted_text = extract_text_from_pdf(
+                    file_path
+                )
+
+            invoice_response = extract_invoice_data(
+                extracted_text
+            )
+
+            start = invoice_response.find("{")
+            end = invoice_response.rfind("}") + 1
+
+            json_text = invoice_response[start:end]
+
+            invoice_json = json.loads(
+                json_text
+            )
+
+            invoice_number = invoice_json.get(
+                "invoice_number",
+                "UNKNOWN"
+            ).strip()
+
+            existing_invoice = get_invoice_by_number(
+                db,
+                invoice_number
+            )
+
+            if existing_invoice:
+
+                results.append({
+                    "filename": file.filename,
+                    "status": "duplicate",
+                    "invoice_number": invoice_number
+                })
+
+                continue
+
+            create_invoice(
+                db=db,
+                invoice_number=invoice_number,
+                vendor_name=invoice_json.get(
+                    "vendor_name",
+                    "UNKNOWN"
+                ),
+                invoice_date=invoice_json.get(
+                    "invoice_date",
+                    ""
+                ),
+                total_amount=float(
+                    invoice_json.get(
+                        "total_amount",
+                        0
+                    )
+                )
+            )
+
+            results.append({
+                "filename": file.filename,
+                "status": "saved",
+                "invoice_number": invoice_number
+            })
+
+        except Exception as e:
+
+            results.append({
+                "filename": file.filename,
+                "status": "error",
+                "error": str(e)
+            })
+
+    return {
+        "message": "Bulk upload completed",
+        "total_files": len(files),
+        "results": results
     }
